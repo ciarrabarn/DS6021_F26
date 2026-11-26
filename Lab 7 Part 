@@ -1,0 +1,224 @@
+{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "# DS 6021 \u2014 Lab 7, Part 1: Missing Data and Imputation (Framingham)\n\n**Name:** Ciarra\n\nThis is a copy of the in-class `missing_data_and_imputation.ipynb` notebook, extended for Lab 7 Part 1. Changes from the original are marked with `# LAB 7` comments. Code cells are numbered as in the lab (cell 4 = the cell that errors, cell 7 = deleting sysBP, cell 14/15 = the imputer model / imputation, cell 16/17 = comparison table / plot).\n\n**Generative AI disclosure:** The new code for Part 1 (the noise-seed comparison, the second imputer using `formula2`, `model5`, and the 5-model table and plot) was generated with the assistance of Claude (Anthropic), following the code already in this notebook. To check it, the regression results were reproduced independently with a NumPy least-squares fit. _[Add how you personally reviewed/validated the code here.]_ **No Generative AI was used for the written answers**; those are my own."
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## Get the data"
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "import pandas as pd\nimport numpy as np\nimport statsmodels.formula.api as smf\nimport seaborn as sns\nimport matplotlib.pyplot as plt\nfrom sklearn.linear_model import LinearRegression",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Read in the framingham dataset and explore missing data. \n\nframingham = pd.read_csv(\"../data/framingham.csv\")\nprint(framingham.isna().sum())\nprint(\"-----------------------\")\nprint(framingham.shape)",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## Exploring features of interest\n\nNumeric variables we want to explore: `age`, `cigsPerDay`, `totChol`, `sysBP`, `BMI`\n\nWe will use `totChol` as the target variable"
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "#Let's first look at the correlation across all of these numeric variables\nnum_cols = ['age', 'cigsPerDay', 'sysBP', 'BMI', 'totChol']\ncorr = framingham[num_cols].corr()\n\nsns.heatmap(\n    corr, annot=True, fmt=\".2f\",\n    cmap=\"RdBu\", vmin=-1, vmax=1\n)\nplt.title(\"Correlation Heatmap (numeric variables)\")\nplt.show()",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## Predicting total cholesterol with different amounts of missing data"
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# LAB 7: This cell errors out (sklearn can't handle NaNs), so it is commented out to run the notebook start to finish.\n# # Let's predict total cholesterol -- This cell is going to error!\n\n# predictors = ['age', 'cigsPerDay', 'sysBP', 'BMI']\n# framingham_cc = framingham[predictors + ['totChol']]\n\n# X = framingham_cc[predictors]\n# y = framingham_cc['totChol']\n\n# model1_sk = LinearRegression().fit(X, y)\n\n# print(model1_sk.intercept_)\n# print(dict(zip(predictors, model1_sk.coef_)))\n# print(model1_sk.score(X, y))  # R^2",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## Approach #1: Drop all rows with any missing values from the original dataset"
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Sklearn does not automatically handle missing predictors. This is a good thing from a software engineering perspective. \n# You don't want functions to secretly do calculations that your users are not aware of. \n# In order to use sklearn, we either need to drop them or determine an imputation technique\n\n\n# Let's try a few approaches - first, we will simply drop all of the NA values\npredictors = ['age', 'cigsPerDay', 'sysBP', 'BMI']\nframingham_cc = framingham[predictors + ['totChol']].dropna()\n\nX = framingham_cc[predictors]\ny = framingham_cc['totChol']\n\nmodel1_sk = LinearRegression().fit(X, y)\n\nprint(f\"Number of rows: {framingham_cc.shape[0]:,}  |  Columns: {framingham_cc.shape[1]}\")\nprint(f\"Intercept: {model1_sk.intercept_:.4f}\")\nprint(\"Coefficients:\")\nfor name, coef in zip(predictors, model1_sk.coef_):\n    print(f\"  {name:<12} {coef:>10.4f}\")\nprint(f\"R\u00b2: {model1_sk.score(X, y):.4f}\")",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Let's plot actual vs predicted to explore why our R2 value is so bad. \ny_pred = model1_sk.predict(X)\nr2 = model1_sk.score(X, y)\n\nfig, ax = plt.subplots(figsize=(6, 6))\nax.scatter(y, y_pred, s=10, alpha=0.3, color=\"#3b6ea8\", edgecolor=\"none\")\n\n# y = x reference line: perfect predictions would fall on it\nlims = [min(y.min(), y_pred.min()), max(y.max(), y_pred.max())]\nax.plot(lims, lims, color=\"#555555\", linewidth=1.5, linestyle=\"--\", label=\"Perfect prediction (y = x)\")\n\nax.set_xlim(lims)\nax.set_ylim(lims)\nax.set_aspect(\"equal\")\nax.set_xlabel(\"Actual totChol\")\nax.set_ylabel(\"Predicted totChol\")\nax.set_title(f\"Predicted vs. Actual Total Cholesterol (R\u00b2 = {r2:.3f})\")\nax.grid(alpha=0.2)\nax.legend(loc=\"upper left\", frameon=False)\nplt.tight_layout()\nplt.show()",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## Approach #2: Manually remove 80% of the remaining blood pressure values and see what happens\n\nNote that we will keep Approach #1 (the original dataset with the missing values dropped) as our \"base\" dataset for the rest of this lab. "
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "## Randomly delete 80% of blood pressure data\n\n# First we'll make a copy of the original data frame\nmissing_framingham = framingham.copy()\n\n# In this new data frame, let's randomly delete 80% of the values for sysBP\n# We are choosing a random seed so the results are repeatable. \nmissing_framingham.loc[missing_framingham.sample(frac=0.8, random_state=567).index, 'sysBP'] = np.nan",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "Below, we will fit the model again, but this time we will use statsmodels, which handles missing values automatically. "
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# First let's fit the models and look at how much data was used in each case. \n\nmodel1 = smf.ols(\"totChol ~ age + cigsPerDay + sysBP + BMI\", data=framingham).fit()\nmodel2 = smf.ols(\"totChol ~ age + cigsPerDay + sysBP + BMI\", data=missing_framingham).fit()\n\nprint(f\"Number of observations used in model 1: {model1.nobs}\")\nprint(f\"Number of observations used in model 2: {model2.nobs}\")",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "From the output above, we can see that ```smf.ols``` silently dropped the missing data, and model 2 has about 20% of the data of model 1, which aligns with us dropping 80% of the values. \n\nNow, let's compare the coefficients. Note that model1 should give the same values as our sklearn model for the same number of observations. We will consider Model 1 as our baseline, since we deleted the smallest amount of data, and did not have to impute anything. "
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "models = {\"model1 (framingham)\": model1, \"model2 (missing_framingham)\": model2}\n\ncomparison = pd.DataFrame({\n    label: pd.concat([m.params, pd.Series({\"R\u00b2\": m.rsquared, \"Rows used\": m.nobs})])\n    for label, m in models.items()\n})\n\nformatted = comparison.map(\"{:.4f}\".format)\nformatted.loc[\"Rows used\"] = comparison.loc[\"Rows used\"].map(\"{:,.0f}\".format)\nformatted",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Now, lets plot the confidence intervals for each of the coefficients.\n# We want to look at how they change when we have only a fraction of the data \n\ndef coef_table(model):\n    \"\"\"Coefficients and 95% CIs, without the intercept.\"\"\"\n    table = model.conf_int().drop(\"Intercept\")\n    table.columns = [\"lower\", \"upper\"]\n    table[\"coef\"] = model.params.drop(\"Intercept\")\n    return table\n\nmodels = {\"Model 1\": (model1, \"black\"), \"Model 2\": (model2, \"gray\")}\ntables = {name: coef_table(m) for name, (m, _) in models.items()}\ncommon_vars = tables[\"Model 1\"].index.intersection(tables[\"Model 2\"].index)\n\nx = np.arange(len(common_vars))\nwidth = 0.35  # spacing between bars\n\nplt.figure(figsize=(10, 6))\nfor offset, (name, (_, color)) in zip([-width/2, width/2], models.items()):\n    t = tables[name].loc[common_vars]\n    plt.errorbar(\n        x + offset, t[\"coef\"],\n        yerr=[t[\"coef\"] - t[\"lower\"], t[\"upper\"] - t[\"coef\"]],\n        fmt='o', color=color, ecolor=color, capsize=4, label=name\n    )\n\nplt.axhline(0, color='red', linestyle='--')\nplt.xticks(x, common_vars, rotation=45, ha='right')\nplt.ylabel('Coefficient Estimate')\nplt.title('Coefficient Estimates with 95% Confidence Intervals')\nplt.legend()\nplt.tight_layout()\nplt.show()",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "### Questions to consider\n\nWhat happened when we fit the model again? Why are the confidence intervals different for our parameters?\n\nIs the blood pressure variable now missing completely at random, missing at random, or missing not at random? Why?"
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## Approach #3: Use mean imputation on the missing data\n\nNow let's take the missing values and impute the mean BP value for each of them. Then, let's refit the model and note the differences in fit and coefficient estimates.\n\nNote: In the cell below are using the mean values from the missing dataset. Why might we be doing this instead of using the mean values from the full dataset? "
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# First, make a copy of the missing dataset\nmean_framingham  = missing_framingham.copy()\n\n# Calculate the mean sysBP and impute that for the missing values\nmean_sysBP = mean_framingham['sysBP'].mean(skipna=True)\nmean_framingham['sysBP'] = mean_framingham['sysBP'].fillna(mean_sysBP)\n\nmodel3 = smf.ols(\"totChol ~ age + cigsPerDay + sysBP + BMI\", data=mean_framingham).fit()",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Now let's compare results with models 1 and 2 above\nmodels = {\"model1 (framingham)\": model1, \"model2 (missing_framingham)\": model2,\n          \"model3 (mean imputation)\": model3}\n\ncomparison = pd.DataFrame({\n    label: pd.concat([m.params, pd.Series({\"R\u00b2\": m.rsquared, \"Rows used\": m.nobs})])\n    for label, m in models.items()\n})\n\nformatted = comparison.map(\"{:.4f}\".format)\nformatted.loc[\"Rows used\"] = comparison.loc[\"Rows used\"].map(\"{:,.0f}\".format)\nformatted",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "models = {\n    \"Full Model\": (model1, \"black\"),\n    \"Missing\": (model2, \"gray\"),\n    \"Mean Imputation\": (model3, \"red\"),\n}\ntables = {name: coef_table(m) for name, (m, _) in models.items()}\n\ncommon_vars = tables[\"Full Model\"].index\nfor t in tables.values():\n    common_vars = common_vars.intersection(t.index)\n\nx = np.arange(len(common_vars))\nwidth = 0.25  # spacing between bars\noffsets = (np.arange(len(models)) - (len(models) - 1) / 2) * width  # -width, 0, +width\n\nplt.figure(figsize=(10, 6))\nfor offset, (name, (_, color)) in zip(offsets, models.items()):\n    t = tables[name].loc[common_vars]\n    plt.errorbar(\n        x + offset, t[\"coef\"],\n        yerr=[t[\"coef\"] - t[\"lower\"], t[\"upper\"] - t[\"coef\"]],\n        fmt='o', color=color, ecolor=color, capsize=4, label=name\n    )\n\nplt.axhline(0, color='red', linestyle='--')\nplt.xticks(x, common_vars, rotation=45, ha='right')\nplt.ylabel('Coefficient Estimate')\nplt.title('Coefficient Estimates with 95% Confidence Intervals')\nplt.legend()\nplt.tight_layout()\nplt.show()",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## Approach #4: Impute sysBP using other data in the dataset\n\nNow, instead of using mean imputation, predict sysBP from age, cigsPerDay, and BMI and see how we do. "
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Using the observed data, predict sysBP from age, cigsPerDay, and BMI\nobserved = missing_framingham[missing_framingham['sysBP'].notna()]\nmissing = missing_framingham[missing_framingham['sysBP'].isna()]\n\nformula = \"sysBP ~ age + cigsPerDay + BMI\"\nimputer_model = smf.ols(formula, data=observed).fit()\n\n# LAB 7 Part 1b(i): a second imputer that ALSO uses the target, totChol, to predict sysBP\n# (rows of `observed` with missing totChol/cigsPerDay/BMI are dropped automatically by smf.ols)\nformula2 = \"sysBP ~ age + cigsPerDay + BMI + totChol\"\nimputer_model2 = smf.ols(formula2, data=observed).fit()\nprint(imputer_model.params.round(4), \"\\n\")\nprint(imputer_model2.params.round(4))",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Now, predict missing values for sysBP using the imputer_model\npredicted = imputer_model.predict(missing)\n\n#Add residual noise to preserve variance\nresidual_std = np.std(imputer_model.resid)\nnoise_seed = 2026   # LAB 7 Part 1a: changed from the original seed of 123\nrng = np.random.default_rng(noise_seed)\nimputed_values = predicted + rng.normal(0, residual_std, size=len(predicted))\n\n#Fill missing values\n# LAB 7: impute into a COPY so that missing_framingham keeps its missing values\n# (the original code overwrote missing_framingham in place, which would leave nothing to impute for the second imputer)\nreg_framingham = missing_framingham.copy()\nreg_framingham.loc[missing.index, 'sysBP'] = imputed_values\n\n# LAB 7 Part 1b(ii): second imputer (with totChol), same procedure, its own copy of the data\npredicted2 = imputer_model2.predict(missing)          # NaN where totChol (or another predictor) is missing\nresidual_std2 = np.std(imputer_model2.resid)\nrng2 = np.random.default_rng(noise_seed)\nimputed_values2 = predicted2 + rng2.normal(0, residual_std2, size=len(predicted2))\n\nreg_target_framingham = missing_framingham.copy()\nreg_target_framingham.loc[missing.index, 'sysBP'] = imputed_values2\n\nprint(f\"Residual SD, imputer 1 (no totChol):   {residual_std:.3f}\")\nprint(f\"Residual SD, imputer 2 (with totChol): {residual_std2:.3f}\")\nprint(f\"sysBP still missing after imputer 1: {reg_framingham['sysBP'].isna().sum()}  |  after imputer 2: {reg_target_framingham['sysBP'].isna().sum()}\")",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Now let's predict total cholesterol using our predicted values of sysBP\nmodel4 = smf.ols(\"totChol ~ age + cigsPerDay + sysBP + BMI\", data=reg_framingham).fit()   # LAB 7: uses the imputed copy\n# LAB 7 Part 1b(iii): model5 uses sysBP imputed WITH the target (totChol) as a predictor\nmodel5 = smf.ols(\"totChol ~ age + cigsPerDay + sysBP + BMI\", data=reg_target_framingham).fit()\n\n# Compare with the other models\nmodels = {\"model1 (framingham)\": model1, \"model2 (missing_framingham)\": model2,\n          \"model3 (mean imputation)\": model3, \"model4 (regression imputation)\": model4,\n          \"model5 (regression imputation w/ target)\": model5}\n\ncomparison = pd.DataFrame({\n    label: pd.concat([m.params, pd.Series({\"R\u00b2\": m.rsquared, \"Rows used\": m.nobs})])\n    for label, m in models.items()\n})\n\nformatted = comparison.map(\"{:.4f}\".format)\nformatted.loc[\"Rows used\"] = comparison.loc[\"Rows used\"].map(\"{:,.0f}\".format)\nformatted",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## LAB 7 Part 1a: Does the sysBP coefficient change with the noise seed?\n\nThe seed in cell 15 was changed from 123 to 2026 above. To keep both results side by side, the cell below reruns the Approach #4 imputation (imputer 1, no totChol) and refits the totChol model for the original seed, the new seed, and a few others. The *which-values-are-missing* seed in cell 7 (567) is unchanged, so only the random noise differs."
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "seed_rows = []\nfor seed in [123, 2026, 1, 42, 999]:\n    rng_s = np.random.default_rng(seed)\n    d = missing_framingham.copy()\n    d.loc[missing.index, 'sysBP'] = predicted + rng_s.normal(0, residual_std, size=len(predicted))\n    m = smf.ols(\"totChol ~ age + cigsPerDay + sysBP + BMI\", data=d).fit()\n    ci = m.conf_int().loc[\"sysBP\"]\n    seed_rows.append({\"noise seed\": seed, \"sysBP coef\": m.params[\"sysBP\"], \"SE\": m.bse[\"sysBP\"],\n                      \"95% CI lower\": ci.iloc[0], \"95% CI upper\": ci.iloc[1], \"R\u00b2\": m.rsquared})\n\nseed_table = pd.DataFrame(seed_rows).set_index(\"noise seed\")\nprint(f\"Full-data (model1) sysBP coefficient: {model1.params['sysBP']:.4f}\")\nprint(f\"Spread of the sysBP coefficient across seeds: {seed_table['sysBP coef'].min():.4f} to {seed_table['sysBP coef'].max():.4f}\")\nseed_table.round(4)",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "> **Answer (1a \u2014 Does the sysBP coefficient change when the noise seed changes? What is this telling us?):** _[Write your answer here \u2014 written answers must be your own per the course AI policy.]_"
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "models = {\n    \"Full Model\": (model1, \"black\"),\n    \"Missing\": (model2, \"gray\"),\n    \"Mean Imputation\": (model3, \"red\"),\n    \"Regression Imputation\": (model4, \"blue\"),\n    \"Regression Imputation w/ Target\": (model5, \"green\"),   # LAB 7\n}\ntables = {name: coef_table(m) for name, (m, _) in models.items()}\n\ncommon_vars = tables[\"Full Model\"].index\nfor t in tables.values():\n    common_vars = common_vars.intersection(t.index)\n\nx = np.arange(len(common_vars))\nwidth = 0.6/len(models)  # spacing between bars\noffsets = (np.arange(len(models)) - (len(models) - 1) / 2) * width  # -width, 0, +width\n\nplt.figure(figsize=(10, 6))\nfor offset, (name, (_, color)) in zip(offsets, models.items()):\n    t = tables[name].loc[common_vars]\n    plt.errorbar(\n        x + offset, t[\"coef\"],\n        yerr=[t[\"coef\"] - t[\"lower\"], t[\"upper\"] - t[\"coef\"]],\n        fmt='o', color=color, ecolor=color, capsize=4, label=name\n    )\n\nplt.axhline(0, color='red', linestyle='--')\nplt.xticks(x, common_vars, rotation=45, ha='right')\nplt.ylabel('Coefficient Estimate')\nplt.title('Coefficient Estimates with 95% Confidence Intervals')\nplt.legend()\nplt.tight_layout()\nplt.show()",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "## LAB 7 Part 1c"
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "source": "# Side-by-side look at the sysBP coefficient (the variable we imputed)\npd.DataFrame({\n    name: {\"sysBP coef\": m.params[\"sysBP\"], \"CI lower\": m.conf_int().loc[\"sysBP\"].iloc[0],\n           \"CI upper\": m.conf_int().loc[\"sysBP\"].iloc[1], \"R\u00b2\": m.rsquared, \"Rows used\": m.nobs}\n    for name, m in {\"Full Model\": model1, \"Missing\": model2, \"Mean Imputation\": model3,\n                    \"Regression Imputation\": model4, \"Regression Imputation w/ Target\": model5}.items()\n}).T.round(4)",
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": "> **Answer (1c \u2014 What do you observe about imputation with the target variable? How is it different from the first regression imputation?):** _[Write your answer here \u2014 written answers must be your own per the course AI policy.]_"
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
